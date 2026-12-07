@@ -1,16 +1,14 @@
 <!DOCTYPE html>
 <html>
 <head>
-    <meta name="discription" content="気象データの時別値をデータファイルに追加する。">  
+    <meta name="discription" content="気象データの時別値をデータファイルに追加する。">
     <meta name="auther" content="澤田泰人">
     <meta name="date" content="2025年5月4日">
     <meta charset="UTF-8">
     <title>気象データ 時別値ファイル追加</title>
-    <meta charset="UTF-8">
-    <script src=" https://cdnjs.cloudflare.com/ajax/libs/encoding-japanese/2.0.0/encoding.min.js "></script>
-
-    </head>
-    <style>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/encoding-japanese/2.0.0/encoding.min.js"></script>
+</head>
+<style>
 /* 画面表示用スタイル */
 @media screen {
     .large-content {
@@ -29,7 +27,6 @@ button {
     cursor: pointer;
 }
 
-
 h1 {
     background-color: #4CAF50;
     color: white;
@@ -42,30 +39,32 @@ h2 {
     text-align: center;
 }
 
-
 .right-align {
     text-align: right;
 }
-
 
 #fileList {
     margin-top: 10px;
 }
 
+#drop-area {
+    cursor: pointer;
+    user-select: none;
+}
 </style>
 <body>
     <div class="right-align">
-        <button onclick="window.open(' https://www.data.jma.go.jp/gmd/risk/obsdl/index.php ', '_blank')">気象庁のサイトを開く</button>
+        <button onclick="window.open('https://www.data.jma.go.jp/gmd/risk/obsdl/index.php', '_blank')">気象庁のサイトを開く</button>
         <button onclick="window.open('import-weather-data-guide.htm', '_blank')">気象データ取り込み説明</button>
     </div>
     <h1>気象データ 時別値ファイル追加</h1>
     <p>[CSVファイルの二重登録を除去し、時系列でソートします。]</p>
 
     <div id="drop-area" style="border: 2px dashed #ccc; padding: 20px; text-align: center;">
-        ここに新旧２つのCSVファイルをドラッグ＆ドロップしてください
+        ここに新旧２つのCSVファイルをドラッグ＆ドロップするか、ダブルクリックしてファイルを選択してください
     </div>
-	<p>または、こちらからファイルを選択:</p>
-	<input type="file" id="fileInput" multiple accept=".csv">
+    <p>または、こちらからファイルを選択:</p>
+    <input type="file" id="fileInput" multiple accept=".csv">
 
     <h2>ドロップしたファイル名一覧:</h2>
     <ul id="fileList"></ul>
@@ -76,317 +75,306 @@ h2 {
     <pre id="mergedPreview" contenteditable="true" class="large-content" style="border: 1px solid #ccc; padding: 10px; white-space: pre-wrap;"></pre>
 
     <button id="downloadButton">併合ファイルのダウンロード</button>
-   
+
 <script>
-    // inputからファイル選択されたときの処理
-    const fileInput = document.getElementById("fileInput");
-    if (fileInput) {
-        fileInput.addEventListener("change", (event) => {
-            const files = event.target.files;
+    // CSVファイルの内容を格納する変数
+    let fileContents = [];
+    let droppedFileNames = [];
+    let headers = [];
+    let allDataLines = [];
+    let selectedRegion = "";
+
+    // Shift-JISをUTF-8に変換
+    function shiftJISToUTF8(arrayBuffer) {
+        const decoder = new TextDecoder("shift-jis");
+        return decoder.decode(new Uint8Array(arrayBuffer));
+    }
+
+    // CSVのクレンジングと再構成
+    function reorderCSVContent(lines) {
+        const cleanedLines = lines.filter(line => line.trim() !== "" || line.includes("\r"));
+
+        const headerLines = cleanedLines.slice(0, 4); // ヘッダーは4行保持
+        const dataLines = cleanedLines.slice(4);      // 5行目以降がデータ
+
+        // ヘッダー結合（3行目と4行目）
+        const lines1 = headerLines[2].split(',');
+        const lines2 = headerLines[3].split(',');
+
+        const combinedHead = lines1.map((l1, i) =>
+            (l1.replace(/\r/g, '') + (lines2[i] || '').replace(/\r/g, ''))
+        );
+
+        const targetHeaders = [
+            "年", "月", "日", "時", "気温(℃)", "気温(℃)品質情報", "気温(℃)均質番号",
+            "降水量(mm)", "降水量(mm)品質情報", "降水量(mm)均質番号",
+            "日照時間(時間)", "日照時間(時間)品質情報", "日照時間(時間)均質番号"
+        ];
+
+        const indicesToSelect = targetHeaders.map(header => {
+            const index = combinedHead.findIndex(h => h.includes(header));
+            if (index === -1) {
+                console.log(`一致しないヘッダー: ${header}`);
+            }
+            return index;
+        });
+
+        const reorderedLines = dataLines.map((line) => {
+            const cols = line.split(/,(?=(?:[^\"]*\"[^\"]*\")*[^\"]*$)/);
+            const reordered = indicesToSelect.map(index => (index >= 0 ? cols[index] || '0' : '0')).join(",");
+            const hourlyDateParts = parseHourlyDate(cols[indicesToSelect[0]]);
+
+            if (hourlyDateParts) {
+                const reorderedColumns = reordered.split(",");
+                reorderedColumns.splice(0, 4, ...hourlyDateParts);
+                return reorderedColumns.join(",");
+            }
+
+            return reordered;
+        });
+
+        return [...headerLines, ...reorderedLines];
+    }
+
+    function parseHourlyDate(value) {
+        if (!value) return null;
+
+        const match = value.trim().match(/^(\d{4})[\/-](\d{1,2})[\/-](\d{1,2})(?:[ T](\d{1,2})(?::(\d{1,2}))?)/);
+        return match ? [match[1], match[2], match[3], match[4]] : null;
+    }
+
+    async function handleFileSelect(files) {
+        if (files.length === 0) return;
+
+        const localHeadersList = [];
+        const localFiles = [];
+        let localRegion = "";
+
+        for (const file of files) {
+            const content = await file.arrayBuffer();
+            const utf8Content = shiftJISToUTF8(content);
+            const lines = utf8Content.replace(/\r\n|\r/g, "\n").split("\n");
+
+            const reordered = reorderCSVContent(lines);
+
+            // メタ情報（1行目）を除いた部分を比較用に保存
+            const headerPart = reordered.slice(1, 3); // 2〜3行目
+            console.log("headerPart", headerPart);
+
+            localHeadersList.push(headerPart.join("\n").trim());
+            const region = getRegionFromHeader(reordered[1]);
+
+            if (!region) {
+                showReloadError(`⚠ ${file.name} の地域情報を確認できないため、読み込みを中止しました。`);
+                return;
+            }
+
+            if (localRegion === "") {
+                localRegion = region;
+            } else if (localRegion !== region) {
+                showReloadError("⚠ 地域が異なるCSVファイルはマージできません。読み込みを中止しました。");
+                return;
+            }
+
+            localFiles.push({ file, reordered });
+        }
+
+        if (selectedRegion !== "" && selectedRegion !== localRegion) {
+            showReloadError("⚠ 既に読み込まれているCSVと地域が異なるため、読み込みを中止しました。");
+            return;
+        }
+
+        for (const { file, reordered } of localFiles) {
+            // ファイル名に "data" が含まれない場合にヘッダーを採用
+            if (headers.length === 0 && !file.name.includes("data")) {
+                headers = reordered.slice(0, 4); // 最初の4行をヘッダーとして保存
+            }
+
+            // データ行を追加
+            allDataLines.push(...reordered.slice(4));
+        }
+
+        selectedRegion = localRegion;
+
+        if (localHeadersList.length >= 2) {
+            const [header1, header2] = localHeadersList;
+            if (header1 !== header2) {
+                showReloadError("⚠ ヘッダーが一致していません。異なる形式のCSVファイルです。");
+            }
+        }
+    }
+
+    function getRegionFromHeader(headerLine) {
+        if (!headerLine) return "";
+
+        const columns = headerLine.split(",");
+        return columns.find(column => column.trim() !== "")?.trim() || "";
+    }
+
+    function showReloadError(message) {
+        alert(`${message}\n\nOKを押すとページを再読み込みします。`);
+        location.reload();
+    }
+
+    function mergeAndPreviewCSV() {
+        const uniqueDataMap = new Map();
+
+        allDataLines.forEach(line => {
+            const [year, month, day, hour] = line.split(",");
+            if (!year || !month || !day || !hour) return;
+
+            const dateKey = `${year.padStart(4, '0')}-${month.padStart(2, '0')}-${day.padStart(2, '0')}-${hour.padStart(2, '0')}`;
+
+            if (!uniqueDataMap.has(dateKey)) {
+                uniqueDataMap.set(dateKey, line);
+            }
+        });
+
+        const sortedData = Array.from(uniqueDataMap.entries()).sort((a, b) => {
+            return a[0].localeCompare(b[0]); // 文字列としてソート
+        });
+
+        const previewElement = document.getElementById("mergedPreview");
+        if (previewElement) {
+            previewElement.textContent = [...headers, ...sortedData.map(item => item[1])].join("\n");
+        }
+
+        if (sortedData.length > 0) {
+            const fileName = createSaveFileName(headers, sortedData.map(item => item[1]));
+
+            const downloadButton = document.getElementById("downloadButton");
+            if (downloadButton) {
+                downloadButton.setAttribute('data-filename', fileName);
+            }
+
+            console.log("生成した保存ファイル名:", fileName);
+        }
+
+        scrollToPreview();
+    }
+
+    function createSaveFileName(headers, dataLines) {
+        // ヘッダー3行目（インデックス1）の5番目の要素を取得
+        const secondHeaderLine = headers[1] || "";
+        const words = secondHeaderLine.split(",");
+        const firstChar = words[4] || "デフォルト";
+
+        // 日付を取得（年,月,日,時）
+        const dates = dataLines.map(line => {
+            const columns = line.split(",");
+            const [year, month, day, hour] = columns.slice(0, 4).map(Number);
+            return new Date(year, month - 1, day, hour);
+        }).filter(date => !Number.isNaN(date.getTime()));
+
+        if (dates.length === 0) {
+            return `${firstChar}時別値.csv`;
+        }
+
+        // 最も新しい日付
+        const latestDate = new Date(Math.max(...dates.map(date => date.getTime())));
+
+        const yyyy = latestDate.getFullYear();
+        const mm = String(latestDate.getMonth() + 1).padStart(2, '0');
+        const dd = String(latestDate.getDate()).padStart(2, '0');
+
+        return `${firstChar}時別値${yyyy}-${mm}-${dd}.csv`;
+    }
+
+    function downloadEditedCSV() {
+        const previewElement = document.getElementById("mergedPreview");
+        if (!previewElement) {
+            console.error("プレビューエリアが見つかりません");
+            return;
+        }
+
+        const editedContent = previewElement.textContent;
+
+        // Shift-JISにエンコード（Encoding.jsを使用）
+        const unicodeArray = Encoding.stringToCode(editedContent);
+        const sjisArray = Encoding.convert(unicodeArray, {
+            from: 'UNICODE',
+            to: 'SJIS',
+            type: 'array'
+        });
+        const uint8Array = new Uint8Array(sjisArray);
+
+        const blob = new Blob([uint8Array], { type: "text/csv;charset=shift-jis;" });
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(blob);
+
+        const downloadButton = document.getElementById("downloadButton");
+        const filename = downloadButton ? downloadButton.getAttribute('data-filename') || "merged_data.csv" : "merged_data.csv";
+
+        link.download = filename;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+    }
+
+    function displayFileNames(files) {
+        const fileList = document.getElementById("fileList");
+        // 既存の一覧に追記する
+        for (const file of files) {
+            const listItem = document.createElement("li");
+            listItem.textContent = file.name;
+            fileList.appendChild(listItem);
+        }
+    }
+
+    function scrollToPreview() {
+        const previewElement = document.getElementById('mergedPreview');
+        if (previewElement) {
+            previewElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        } else {
+            console.log('プレビュー要素が見つかりません');
+        }
+    }
+
+    // 初期イベント設定
+    document.addEventListener("DOMContentLoaded", function () {
+        const dropArea = document.getElementById("drop-area");
+        const fileInput = document.getElementById("fileInput");
+
+        dropArea.addEventListener("dragover", (event) => {
+            event.preventDefault();
+            dropArea.style.backgroundColor = "#f0f0f0";
+        });
+
+        dropArea.addEventListener("dragleave", () => {
+            dropArea.style.backgroundColor = "";
+        });
+
+        dropArea.addEventListener("drop", (event) => {
+            event.preventDefault();
+            dropArea.style.backgroundColor = "";
+            const files = event.dataTransfer.files;
             handleFileSelect(files);
             displayFileNames(files);
         });
-    }
 
+        // ダブルクリックでファイル選択ダイアログを開く
+        dropArea.addEventListener("dblclick", () => {
+            fileInput.click();
+        });
 
-document.addEventListener("DOMContentLoaded", function() {
-    const dropArea = document.getElementById("drop-area");
-    const fileList = document.getElementById("fileList");
-
-    dropArea.addEventListener("dragover", (event) => {
-        event.preventDefault(); // デフォルトの動作を無効化
-        dropArea.style.backgroundColor = "#f0f0f0"; // ハイライト
-    });
-
-    dropArea.addEventListener("dragleave", () => {
-        dropArea.style.backgroundColor = ""; // 元に戻す
-    });
-
-    dropArea.addEventListener("drop", (event) => {
-        event.preventDefault(); // デフォルトの動作を無効化
-        dropArea.style.backgroundColor = ""; // 元に戻す
-        const files = event.dataTransfer.files;
-        handleFileSelect(files);
-        displayFileNames(files); // ドロップしたファイル名を表示
-    });
-
-// ボタンがクリックされたときの処理
-document.getElementById('mergeButton').addEventListener('click', function() {
-    // データの追加と表示の処理
-        mergeAndPreviewCSV();
-       // scrollToPreview(); // プレビューにスクロール
-});
-
-    document.getElementById("downloadButton").addEventListener("click", downloadEditedCSV);
-   
-});
-
-// CSVファイルの内容を格納する配列（グローバルで一度だけ宣言）
-let fileContents = [];
-let droppedFileNames = [];
-
-
-// Shift-JISをUTF-8に変換
-function shiftJISToUTF8(arrayBuffer) {
-    const decoder = new TextDecoder("shift-jis");
-    return decoder.decode(new Uint8Array(arrayBuffer));
-}
-
-// CSVのクレンジング
-function reorderCSVContent(lines) {
-//const cleanedLines = lines.filter(line => line.trim() !== "");
-//const cleanedLines = lines.map(line => line.replace(/[^\S\r]/g, ''));
-const cleanedLines = lines.filter(line => line.trim() !== "" || line.includes("\r"));
-
-//console.log("cleanedLines",cleanedLines);
-
-    const headerLines = cleanedLines.slice(0, 4); // ヘッダーは4行保持
-    const dataLines = cleanedLines.slice(4); // 5行目以降がデータ
-   
-console.log("headerLines",headerLines);
-
-    // ヘッダー結合処理（必要に応じて）
-    const lines1 = headerLines[2].split(',');
-    const lines2 = headerLines[3].split(',');
-
-    const combinedHead = lines1.map((l1, i) =>
-        (l1.replace(/\r/g, '') + (lines2[i] || '').replace(/\r/g, '') )
-    );
-
-console.log("combinedHead",combinedHead);
-
-    const targetHeaders = [
-"年","月","日","時","気温(℃)","気温(℃)品質情報","気温(℃)均質番号","降水量(mm)","降水量(mm)品質情報","降水量(mm)均質番号","日照時間(時間)","日照時間(時間)品質情報","日照時間(時間)均質番号"
-    ];
-
-    const indicesToSelect = targetHeaders.map(header => {
-        const index = combinedHead.findIndex(h => h.includes(header));
-        if (index === -1) {
-            console.log(`一致しないヘッダー: ${header}`);
-        }
-        return index;
-    });
-
-    const reorderedLines = dataLines.map((line) => {
-        const cols = line.split(/,(?=(?:[^\"]*\"[^\"]*\")*[^\"]*$)/);
-        const reordered = indicesToSelect.map(index => (index >= 0 ? cols[index] || '0' : '0')).join(",");
-        const hourlyDateParts = parseHourlyDate(cols[indicesToSelect[0]]);
-
-        if (hourlyDateParts) {
-            const reorderedColumns = reordered.split(",");
-            reorderedColumns.splice(0, 4, ...hourlyDateParts);
-            return reorderedColumns.join(",");
+        if (fileInput) {
+            fileInput.addEventListener("change", (event) => {
+                const files = event.target.files;
+                handleFileSelect(files);
+                displayFileNames(files);
+            });
         }
 
-        return reordered;
-    });
-
-    return [...headerLines, ...reorderedLines];
-}
-
-function parseHourlyDate(value) {
-    if (!value) return null;
-
-    const match = value.trim().match(/^(\d{4})[\/-](\d{1,2})[\/-](\d{1,2})(?:[ T](\d{1,2})(?::(\d{1,2}))?)/);
-    return match ? [match[1], match[2], match[3], match[4]] : null;
-}
-
-let headers = [];
-let allDataLines = [];
-let selectedRegion = "";
-
-
-async function handleFileSelect(files) {
-    if (files.length === 0) return;
-
-    const localHeadersList = [];
-    const localFiles = [];
-    let localRegion = "";
-
-    for (const file of files) {
-        const content = await file.arrayBuffer();
-       
-        const utf8Content = shiftJISToUTF8(content);
-        const lines = utf8Content.replace(/\r\n|\r/g, "\n").split("\n");
-       
-        const reordered = reorderCSVContent(lines);
-
-        // メタ情報（1行目）を除いた部分を比較用に保存
-        const headerPart = reordered.slice(1, 3);  // 2〜3行目
-
-        console.log("headerPart", headerPart);
-
-        localHeadersList.push(headerPart.join("\n").trim());
-        const region = getRegionFromHeader(reordered[1]);
-
-        if (!region) {
-            showReloadError(`⚠ ${file.name} の地域情報を確認できないため、読み込みを中止しました。`);
-            return;
+        const mergeButton = document.getElementById('mergeButton');
+        if (mergeButton) {
+            mergeButton.addEventListener('click', mergeAndPreviewCSV);
         }
-
-        if (localRegion === "") {
-            localRegion = region;
-        } else if (localRegion !== region) {
-            showReloadError("⚠ 地域が異なるCSVファイルはマージできません。読み込みを中止しました。");
-            return;
-        }
-
-        localFiles.push({ file, reordered });
-    }
-
-    if (selectedRegion !== "" && selectedRegion !== localRegion) {
-        showReloadError("⚠ 既に読み込まれているCSVと地域が異なるため、読み込みを中止しました。");
-        return;
-    }
-
-    for (const { file, reordered } of localFiles) {
-        // ファイル名に "data" が含まれない場合にヘッダーを採用
-        if (headers.length === 0 && !file.name.includes("data")) {
-            headers = reordered.slice(0, 4); // 最初の4行をヘッダーとして保存
-        }
-
-        // データ行を追加
-
-        allDataLines.push(...reordered.slice(4));
-    }
-
-    selectedRegion = localRegion;
-
-    if (localHeadersList.length >= 2) {
-        const [header1, header2] = localHeadersList;
-        if (header1 !== header2) {
-            showReloadError("⚠ ヘッダーが一致していません。異なる形式のCSVファイルです。");
-        }
-    }
-}
-
-function getRegionFromHeader(headerLine) {
-    if (!headerLine) return "";
-
-    const columns = headerLine.split(",");
-    return columns.find(column => column.trim() !== "")?.trim() || "";
-}
-
-function showReloadError(message) {
-    alert(`${message}\n\nOKを押すとページを再読み込みします。`);
-    location.reload();
-}
-
-
-
-
-
-function mergeAndPreviewCSV() {
-    const uniqueDataMap = new Map();
-
-    allDataLines.forEach(line => {
-        const [year, month, day, hour] = line.split(",");
-        const dateKey = `${year.padStart(4, '0')}-${month.padStart(2, '0')}-${day.padStart(2, '0')}-${hour.padStart(2, '0')}`;
-
-        if (!uniqueDataMap.has(dateKey)) {
-            uniqueDataMap.set(dateKey, line);
-        }
-    });
-
-    const sortedData = Array.from(uniqueDataMap.entries()).sort((a, b) => {
-        return a[0].localeCompare(b[0]); // 文字列としてソート
-    });
-
-    const previewElement = document.getElementById("mergedPreview");
-    if (previewElement) {
-        previewElement.textContent = [...headers, ...sortedData.map(item => item[1])].join("\n");
-    }
-
-    if (sortedData.length > 0) {
-        const fileName = createSaveFileName(headers, sortedData.map(item => item[1]));
 
         const downloadButton = document.getElementById("downloadButton");
         if (downloadButton) {
-            downloadButton.setAttribute('data-filename', fileName);
+            downloadButton.addEventListener("click", downloadEditedCSV);
         }
-
-        console.log("生成した保存ファイル名:", fileName);
-    }
-
-    scrollToPreview();
-}
-
-function createSaveFileName(headers, dataLines) {
-    // ヘッダー3行目の最初の文字を取得
-    const secondHeaderLine = headers[1] || ""; // 3行目はインデックス 1
-    const words = secondHeaderLine.split(",");
-    const firstChar = words[4] || "デフォルト"; // ファイル名に使用する情報
-
-    // 日付を探す（データ部分から年,月,日,時を取る）
-    const dates = dataLines.map(line => {
-        const columns = line.split(",");
-        const [year, month, day, hour] = columns.slice(0, 4).map(Number); // 必要な部分のみ取得
-        return new Date(year, month - 1, day, hour);
     });
-
-    // 最も新しい日付を取得
-    const latestDate = new Date(Math.max(...dates.map(date => date.getTime()))); // 数値化して比較
-
-    // yyyy-mm-dd-hh 形式にフォーマット
-    const yyyy = latestDate.getFullYear();
-    const mm = String(latestDate.getMonth() + 1).padStart(2, '0');
-    const dd = String(latestDate.getDate()).padStart(2, '0');
-  //const hh = String(latestDate.getHours()).padStart(2, '0'); // 修正
-
-    // ファイル名を組み立てる
-    return `${firstChar}時別値${yyyy}-${mm}-${dd}.csv`;
-}
-
-function downloadEditedCSV() {
-    const previewElement = document.getElementById("mergedPreview");
-    if (!previewElement) {
-        console.error("プレビューエリアが見つかりません");
-        return;
-    }
-
-    const editedContent = previewElement.textContent;
-
-    // 正しいShift-JISエンコード（Encoding.jsを使う）
-    const unicodeArray = Encoding.stringToCode(editedContent);  // Unicode配列に変換
-    const sjisArray = Encoding.convert(unicodeArray, {
-        from: 'UNICODE',
-        to: 'SJIS',
-        type: 'array'
-    });
-    const uint8Array = new Uint8Array(sjisArray); // バイナリ配列に変換
-
-    const blob = new Blob([uint8Array], { type: "text/csv;charset=shift-jis;" });
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(blob);
-
-    const downloadButton = document.getElementById("downloadButton");
-    const filename = downloadButton ? downloadButton.getAttribute('data-filename') || "merged_data.csv" : "merged_data.csv";
-
-    link.download = filename;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-}
-
-
-function displayFileNames(files) {
-    const fileList = document.getElementById("fileList");
-    // innerHTMLをクリアしない！追記していく
-    for (const file of files) {
-        const listItem = document.createElement("li");
-        listItem.textContent = file.name ;
-        fileList.appendChild(listItem);  // 追加するだけ
-    }
-}
-
-function scrollToPreview() {
-    const previewElement = document.getElementById('mergedPreview');
-    if (previewElement) {
-        previewElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    } else {
-        console.log('プレビュー要素が見つかりません');
-    }
-}
 </script>
 </body>
 </html>

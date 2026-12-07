@@ -1,16 +1,14 @@
 <!DOCTYPE html>
 <html>
 <head>
-    <meta name="discription" content="気象データの日別値をデータファイルに追加する。">気象データの日別値をデータファイルに追加する。
+    <meta name="discription" content="気象データの日別値をデータファイルに追加する。">
     <meta name="auther" content="澤田泰人">
     <meta name="date" content="2025年5月4日">
     <meta charset="UTF-8">
-<title>気象データ 日別値ファイル追加</title>
-    <meta charset="UTF-8">
-    <script src=" https://cdnjs.cloudflare.com/ajax/libs/encoding-japanese/2.0.0/encoding.min.js "></script>
-
-    </head>
-    <style>
+    <title>気象データ 日別値ファイル追加</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/encoding-japanese/2.0.0/encoding.min.js"></script>
+</head>
+<style>
 /* 画面表示用スタイル */
 @media screen {
     .large-content {
@@ -43,17 +41,21 @@ h2 {
 #fileList {
     margin-top: 10px;
 }
+#drop-area {
+    cursor: pointer;
+    user-select: none;
+}
 </style>
 <body>
     <div class="right-align">
-        <button onclick="window.open(' https://www.data.jma.go.jp/gmd/risk/obsdl/index.php ', '_blank')">気象庁のサイトを開く</button>
+        <button onclick="window.open('https://www.data.jma.go.jp/gmd/risk/obsdl/index.php', '_blank')">気象庁のサイトを開く</button>
         <button onclick="window.open('import-weather-data-guide.htm', '_blank')">気象データ取り込み説明</button>
     </div>
     <h1>気象データ 日別値ファイル追加</h1>
     <p>[CSVファイルの二重登録を除去し、時系列でソートします。]</p>
 
     <div id="drop-area" style="border: 2px dashed #ccc; padding: 20px; text-align: center;">
-        ここに新旧２つのCSVファイルをドラッグ＆ドロップしてください
+        ここに新旧２つのCSVファイルをドラッグ＆ドロップするか、ダブルクリックしてファイルを選択してください
     </div>
     <p>または、こちらからファイルを選択:</p>
     <input type="file" id="fileInput" multiple accept=".csv">
@@ -67,7 +69,7 @@ h2 {
     <pre id="mergedPreview" contenteditable="true" class="large-content" style="border: 1px solid #ccc; padding: 10px; white-space: pre-wrap;"></pre>
 
     <button id="downloadButton">併合ファイルのダウンロード</button>
-   
+
 <script>
     // CSVファイルの内容を格納する配列（グローバルで一度だけ宣言）
     let fileContents = [];
@@ -155,9 +157,9 @@ async function handleFileSelect(files) {
 
         // メタ情報（1行目）を除いた部分を比較用に保存
         const headerPart = reordered.slice(1, 5);  // 2〜5行目
-        
+
         console.log("headerPart", headerPart);
-        
+
         localHeadersList.push(headerPart.join("\n").trim());
         const region = getRegionFromHeader(reordered[1]);
 
@@ -330,6 +332,7 @@ async function handleFileSelect(files) {
     // 初期イベント設定
     document.addEventListener("DOMContentLoaded", function () {
         const dropArea = document.getElementById("drop-area");
+        const fileInput = document.getElementById("fileInput");
 
         dropArea.addEventListener("dragover", (event) => {
             event.preventDefault();
@@ -348,7 +351,11 @@ async function handleFileSelect(files) {
             displayFileNames(files);
         });
 
-        const fileInput = document.getElementById("fileInput");
+        // ダブルクリックでファイル選択ダイアログを開く
+        dropArea.addEventListener("dblclick", () => {
+            fileInput.click();
+        });
+
         if (fileInput) {
             fileInput.addEventListener("change", (event) => {
                 const files = event.target.files;
@@ -370,7 +377,4 @@ async function handleFileSelect(files) {
 </script>
 
 </body>
-
-
-
 </html>
